@@ -26,7 +26,6 @@ public:
 
     static Vector3 s_BackgroundColor;
     static Vector3 s_AmbientColor;
-    static Vector3 s_GlobalColor;
     static Group s_scene;
     static std::vector<DirectionalLight> s_lights;
     static std::vector<PhongMaterial> s_materials;
@@ -34,6 +33,7 @@ public:
 private:
     void s_save(const std::string& path, bool monochrome) const;
     inline void s_fragment(u32 x, u32 y, u32 width, u32 height, bool monochrome, const std::shared_ptr<Camera>& camera);
+    Vector3 traceShadow(const Ray &ray, i32 id) const;
     inline Vector3 traceRay(const Ray &ray, f32 tmin, i32 bounces, f32 weight, f32 indexOfRefraction, Hit &hit);
 
     Image m_Image;

@@ -20,7 +20,7 @@ public:
     Vector3 m_Normal;
     bool didHit = false;
     bool m_OutwardNormal = false;
-    i32 m_Id;
+    i32 m_Id = -1;
 
 private:
     f32 t{FLT_MAX};

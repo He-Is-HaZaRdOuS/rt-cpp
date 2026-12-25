@@ -1,11 +1,11 @@
 #include "Geometry/Plane.h"
 
 bool Plane::intersect(Ray ray, Hit &hit, const f32 tmin, const f32 tmax) const {
-    const Vector4 normal4 = Vector4(m_normal.get_x(), m_normal.get_y(), m_normal.get_z(), 1);
-    if(ray.m_direction.dot(normal4) == 0.0) {
+    const f32 denominator = ray.m_direction.dot(m_normal);
+    if(denominator == 0.0f) {
         return false;
     }
-    const f32 t = -(ray.m_origin - m_d).dot(normal4) / ray.m_direction.dot(normal4);
+    const f32 t = (m_d - ray.m_origin.dot(m_normal)) / denominator;
 
     /* if t-distance inside hit is smaller than current hit distance, do nothing */
     /* also discard when hit is outside the frustum ( < near && > far ) */

@@ -16,5 +16,5 @@ public:
     Vector3 m_DiffuseColor;
     Vector3 m_ReflectiveColor;
     Vector3 m_TransparentColor;
-    f32 m_IndexOfRefraction;
+    f32 m_IndexOfRefraction = 1.0f;
 };

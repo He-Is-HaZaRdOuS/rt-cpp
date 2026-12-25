@@ -14,22 +14,11 @@ bool Sphere::intersect(Ray ray, Hit& hit, const f32 tmin, const f32 tmax) const 
         return false;
     }
 
-    //TODO
-    // CHECK IF EITHER T0 OR T1 ARE NEGATIVE AND USE THE POSITIVE ONE
-    // MEASURE THE RESULTS
-    //std::cout << "hit ";
     const f32 sqrtd = static_cast<f32>(sqrt(discriminant));
     const f32 t0 = (-b - sqrtd) / (2.0f * a);
     const f32 t1 = (-b + sqrtd) / (2.0f * a);
-    f32 t;
-
-    if(t0 > 0 && t1 > 0) {
-        t = (t0 < t1) ? t0 : t1;
-    }
-    else if(t0 < 0 && t1 > 0)
-        t = t1;
-    else if(t1 < 0 && t0 > 0)
-        t = t0;
+    /* use the far hit if the near one is behind tmin */
+    const f32 t = (t0 >= tmin) ? t0 : t1;
 
     /* if t-distance inside hit is smaller than current hit distance, do nothing */
     /* also discard when hit is outside the frustum ( < near && > far ) */

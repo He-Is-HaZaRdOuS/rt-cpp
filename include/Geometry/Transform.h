@@ -17,13 +17,6 @@ public:
     void shift(const Vector4& offset) override;
 
     Matrix4 m_transform = Matrix4();
-    Matrix4 m_translate = Matrix4();
-    Matrix4 m_rotatex = Matrix4();
-    Matrix4 m_rotatey = Matrix4();
-    Matrix4 m_rotatez = Matrix4();
-    Matrix4 m_scale = Matrix4();
     Matrix4 m_transform_normal = Matrix4();
-    Vector4 m_translateOffset = Vector4();
-    Vector4 m_scaleOffset = Vector4();
     std::shared_ptr<Object3D> m_object;
 };

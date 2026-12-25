@@ -14,11 +14,11 @@
 #define PARALLEL_ENABLED 1
 #define SSAA_ENABLED 1
 #define SSAA_SAMPLE_SIZE 16
-#define RAY_BOUNCES 3
+#define RAY_BOUNCES 6
+#define SECONDARY_TMIN 1e-3f
 
 Vector3 Renderer::s_BackgroundColor;
 Vector3 Renderer::s_AmbientColor;
-Vector3 Renderer::s_GlobalColor;
 Group Renderer::s_scene;
 std::vector<DirectionalLight> Renderer::s_lights;
 std::vector<PhongMaterial> Renderer::s_materials;
@@ -46,7 +46,7 @@ inline u32 ConvertToRGBA(const Vector4& v) {
     return result;
 }
 
-inline Vector3 reflect(const Vector3& I, const Vector3& N) {
+static inline Vector3 reflect(const Vector3& I, const Vector3& N) {
     return I - 2 * I.dot(N) * N;
 }
 
@@ -56,6 +56,10 @@ inline Vector3 refract(const Vector3& V, const Vector3& N, f32 etai_over_etat) {
     const Vector3 r_out_perp =  etai_over_etat * (uv + cos_theta * N);
     const Vector3 r_out_parallel = -sqrtf(std::fabs(1.0f - r_out_perp.length2())) * N;
     return r_out_perp + r_out_parallel;
+}
+
+static inline Vector4 toPoint(const Vector3& v) {
+    return {v.get_x(), v.get_y(), v.get_z(), 1.0f};
 }
 
 inline f32 reflectance(f32 cosine, f32 refraction_index) {
@@ -73,11 +77,11 @@ inline f32 random_float() {
 
 inline f32 randomFloat(uint64_t& seed) {
     seed = PCG_Hash(seed);
-    return static_cast<f32>(seed) / static_cast<f32>(std::numeric_limits<uint64_t>::max());
+    return static_cast<f32>(seed) / static_cast<f32>(std::numeric_limits<u32>::max());
 }
 
 inline Vector3 sample_square(uint64_t& seed) {
-    // Returns the vector to a random point in the [-.5,-.5]-[+.5,+.5] unit square.
+    // Returns the vector to a random point in the [0,0]-[1,1] unit square.
     return Vector3(randomFloat(seed), randomFloat(seed), 0.0f);
 }
 
@@ -122,19 +126,16 @@ void Renderer::s_save(const std::string& path, bool monochrome) const {
 
 inline void Renderer::s_fragment(const u32 x, const u32 y, const u32 width, const u32 height, bool monochrome, const std::shared_ptr<Camera>& camera) {
     Vector3 pixelColor;
-    thread_local Hit hit;
     uint64_t localSeed = Renderer::s_epoch;
     u32 lx = x;
     u32 ly = y;
-    hit.m_Id = -1;
-    hit.set_t(m_Far);
 #if SSAA_ENABLED
     for(u32 s = 0; s < SSAA_SAMPLE_SIZE; ++s) {
         Vector3 sampleArea = sample_square(localSeed);
-        sampleArea.normalize();
         f32 nx = (static_cast<f32>(lx) + sampleArea.get_x())/static_cast<f32>(width);
         f32 ny = (static_cast<f32>(ly) + sampleArea.get_y())/static_cast<f32>(height);
         Ray ray = camera->generateRay(nx, ny);
+        Hit hit;
         pixelColor = pixelColor + traceRay(ray, m_Near, RAY_BOUNCES, 1.0, 1.0, hit);
     }
     pixelColor = pixelColor / SSAA_SAMPLE_SIZE;
@@ -142,18 +143,11 @@ inline void Renderer::s_fragment(const u32 x, const u32 y, const u32 width, cons
     f32 nx = (static_cast<f32>(x))/static_cast<f32>(width);
     f32 ny = (static_cast<f32>(y))/static_cast<f32>(height);
     Ray ray = camera->generateRay(nx, ny);
-    pixelColor = traceRay(ray, m_Near, 3, 1.0, 1.0, hit);
+    Hit hit;
+    pixelColor = traceRay(ray, m_Near, RAY_BOUNCES, 1.0, 1.0, hit);
 
 #endif
     pixelColor.clamp();
-    /* if no hit, draw background colors */
-    if(hit.get_t() == m_Far) {
-        //s_ImageDepth.set_pixel(nx, ny, ConvertToRGBA(bg));
-        m_Image.set_pixel(lx, ly, ConvertToRGBA(s_GlobalColor));
-        return;
-    }
-
-    /* otherwise draw object's colors */
     m_Image.set_pixel(lx, ly, ConvertToRGBA(pixelColor));
 
     /* if monochrome, draw depth data */
@@ -167,6 +161,28 @@ inline void Renderer::s_fragment(const u32 x, const u32 y, const u32 width, cons
 
 }
 
+/* returns how much light gets through to the point */
+Vector3 Renderer::traceShadow(const Ray &ray, const i32 id) const {
+    Vector3 light = {1.0, 1.0, 1.0};
+    f32 tmin = SECONDARY_TMIN;
+    Hit hit;
+
+    while(s_scene.intersect(ray, hit, tmin, m_Far)) {
+        /* ignore the object itself */
+        if(hit.m_Id != id) {
+            const PhongMaterial& material = Renderer::s_materials.at(hit.m_MaterialIndex);
+            if(!material.m_IsTransparent) {
+                return {0.0, 0.0, 0.0};
+            }
+            light = light * material.m_TransparentColor;
+        }
+        /* continue behind the surface */
+        tmin = hit.get_t() + SECONDARY_TMIN;
+        hit = Hit();
+    }
+    return light;
+}
+
 Vector3 Renderer::traceRay(const Ray &ray, const f32 tmin, const i32 bounces, const f32 weight, f32 indexOfRefraction, Hit& hit) {
     /* Recursion depth limit */
     if(bounces <= 0 || weight < 0.25) {
@@ -175,7 +191,7 @@ Vector3 Renderer::traceRay(const Ray &ray, const f32 tmin, const i32 bounces, co
 
     /* check for ray intersection with scene m_objects */
     if(!s_scene.intersect(ray, hit, tmin, m_Far)) {
-        return {0.0, 0.0, 0.0};
+        return s_BackgroundColor;
     }
 
     /* normalize surface normal vector */
@@ -183,62 +199,49 @@ Vector3 Renderer::traceRay(const Ray &ray, const f32 tmin, const i32 bounces, co
 
     /* retrieve material */
     PhongMaterial material = Renderer::s_materials.at(hit.m_MaterialIndex);
-    Vector3 rgb = {0.0, 0.0, 0.0};
-    f32 brightnessMultiplier = 1.0;
+
+    /* ambient color */
+    Vector3 rgb = s_AmbientColor * material.m_DiffuseColor;
 
     /* Shoot out ray for every light */
     for(const auto& light : Renderer::s_lights) {
-        /* Object occluded by another object */
-        Ray shadowRay = Ray(hit.m_Point , -light.m_Direction);
-        Hit shadowHit = Hit();
-        bool isInShadow = s_scene.inShadow(shadowRay, shadowHit, hit, FLT_EPSILON, m_Far);
-        if(!isInShadow) {
-            rgb = rgb + brightnessMultiplier * material.shade(ray, hit, light);
-            rgb.clamp();
-        }
-
-        Vector3 correctedNormal = hit.m_Normal;
-
-        /* Transparent Object */
-        if(material.m_IsTransparent) {
-            f32 correctedRefractionIndex = hit.m_OutwardNormal ? (1.0f/material.m_IndexOfRefraction) : material.m_IndexOfRefraction;
-            correctedNormal = hit.m_OutwardNormal ? hit.m_Normal : -hit.m_Normal;
-            Vector3 transmittanceDirection = ray.m_direction.getVec3();
-            Vector3 nTransmittanceDirection = -transmittanceDirection;
-            transmittanceDirection.normalize();
-            nTransmittanceDirection.normalize();
-
-            const f32 totalInternalReflection = sqrtf(1 - (correctedRefractionIndex*correctedRefractionIndex) * (1 - powf(correctedNormal.dot(transmittanceDirection), 2.0f)));
-
-            //f32 cos_theta = fmin(nTransmittanceDirection.dot(hit.m_Normal), 1.0);
-            const bool canRefract = totalInternalReflection > 0.0f;
-            Vector3 refractedVector;
-
-            // Hollow glass sphere -> || reflectance(cos_theta, correctedRefractionIndex) > random_float()
-            if(!canRefract) {
-                refractedVector = reflect(transmittanceDirection, hit.m_Normal);
-            }
-            else {
-                refractedVector = (correctedRefractionIndex * (hit.m_Normal.dot(transmittanceDirection)) - totalInternalReflection) * hit.m_Normal - correctedRefractionIndex * transmittanceDirection;
-            }
-
-            refractedVector.normalize();
-
-            Ray transmittedRay = Ray(hit.m_Point, refractedVector);
-            Hit transmittedHit = Hit();
-            rgb = rgb + brightnessMultiplier * material.m_TransparentColor * traceRay(transmittedRay, FLT_EPSILON, bounces-1, weight, material.m_IndexOfRefraction, transmittedHit);
-            rgb.clamp();
-        }
-
-        /* Reflective Object */
-        if(material.m_IsReflective) {
-            Vector3 reflectVector = reflect(ray.m_direction.getVec3(), hit.m_Normal);
-            Ray reflectRay = Ray(hit.m_Point + correctedNormal * 0.0001, reflectVector);
-            Hit reflectHit = Hit();
-            rgb = rgb + brightnessMultiplier * material.m_ReflectiveColor * traceRay(reflectRay, FLT_EPSILON, bounces-1, weight, material.m_IndexOfRefraction, reflectHit);
-            rgb.clamp();
-        }
-        //brightnessMultiplier = brightnessMultiplier * 0.9f;
+        Ray shadowRay = Ray(toPoint(hit.m_Point), -light.m_Direction);
+        rgb = rgb + traceShadow(shadowRay, hit.m_Id) * material.shade(ray, hit, light);
     }
+
+    /* flip normal if ray is inside the object */
+    const Vector3 correctedNormal = hit.m_OutwardNormal ? hit.m_Normal : -hit.m_Normal;
+    Vector3 incident = ray.m_direction.getVec3();
+    incident.normalize();
+
+    /* Transparent Object */
+    if(material.m_IsTransparent) {
+        const f32 eta = hit.m_OutwardNormal ? (1.0f/material.m_IndexOfRefraction) : material.m_IndexOfRefraction;
+        const f32 cosIncident = correctedNormal.dot(incident);
+        const f32 cosTransmitted2 = 1.0f - eta * eta * (1.0f - cosIncident * cosIncident);
+
+        Vector3 refractedVector;
+        if(cosTransmitted2 < 0.0f) {
+            /* Total internal reflection */
+            refractedVector = reflect(incident, correctedNormal);
+        }
+        else {
+            refractedVector = eta * incident - (eta * cosIncident + sqrtf(cosTransmitted2)) * correctedNormal;
+        }
+        refractedVector.normalize();
+
+        Ray transmittedRay = Ray(toPoint(hit.m_Point), refractedVector);
+        Hit transmittedHit = Hit();
+        rgb = rgb + material.m_TransparentColor * traceRay(transmittedRay, SECONDARY_TMIN, bounces-1, weight, material.m_IndexOfRefraction, transmittedHit);
+    }
+
+    /* Reflective Object */
+    if(material.m_IsReflective) {
+        Ray reflectRay = Ray(toPoint(hit.m_Point), reflect(incident, correctedNormal));
+        Hit reflectHit = Hit();
+        rgb = rgb + material.m_ReflectiveColor * traceRay(reflectRay, SECONDARY_TMIN, bounces-1, weight, material.m_IndexOfRefraction, reflectHit);
+    }
+
+    rgb.clamp();
     return rgb;
 }

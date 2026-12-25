@@ -134,8 +134,11 @@ std::shared_ptr<Camera> collectCamera(const json &data) {
                 orthocamera_ptr->m_size = stof(s);
                 //std::cout << s;
             }
-            /* calculate horizontal vector */
+            /* calculate horizontal and up vectors */
+            orthocamera_ptr->m_direction.normalize();
             orthocamera_ptr->m_horizontal = orthocamera_ptr->m_direction.cross_zero( orthocamera_ptr->m_up);
+            orthocamera_ptr->m_horizontal.normalize();
+            orthocamera_ptr->m_up = orthocamera_ptr->m_horizontal.cross_zero(orthocamera_ptr->m_direction);
 
             return orthocamera_ptr;
         }
@@ -181,8 +184,11 @@ std::shared_ptr<Camera> collectCamera(const json &data) {
                     perspcam_ptr->m_angle = stof(s);
                     //std::cout << s;
                 }
-                /* calculate horizontal vector */
+                /* calculate horizontal and up vectors */
+                perspcam_ptr->m_direction.normalize();
                 perspcam_ptr->m_horizontal = perspcam_ptr->m_direction.cross_zero( perspcam_ptr->m_up);
+                perspcam_ptr->m_horizontal.normalize();
+                perspcam_ptr->m_up = perspcam_ptr->m_horizontal.cross_zero(perspcam_ptr->m_direction);
                 perspcam_ptr->m_scale = static_cast<f32>(1.0 / std::tan((perspcam_ptr->m_angle * M_PI / 180.0) * 0.5));
 
                 return perspcam_ptr;
@@ -223,8 +229,6 @@ void collectBackground(const json &data, Renderer &renderer) {
                 }
                 Renderer::s_AmbientColor = Vector3(buffer[0], buffer[1], buffer[2]);
             }
-
-            Renderer::s_GlobalColor = Renderer::s_BackgroundColor * Renderer::s_AmbientColor;
 
         }
         catch (...) {
@@ -418,7 +422,7 @@ Group collectScene(const json &data) {
                                                                                             {v3_buf[0], v3_buf[1], v3_buf[2]}));
                         tr0->m_MaterialIndex = std::stoi(m);
                         tr0->m_Id = id++;
-                        Vector4 normal0 = {tr0->m_v2.cross_zero(tr0->m_v3)};
+                        Vector4 normal0 = (tr0->m_v2 - tr0->m_v1).cross_zero(tr0->m_v3 - tr0->m_v1);
                         tr0->m_normal = {normal0.get_x(), normal0.get_y(), normal0.get_z()};
                         scene.m_objects.push_back(tr0);
 
@@ -455,7 +459,9 @@ Group collectScene(const json &data) {
                         auto const& transform = n.find("transform");
                         if(transform->contains("transformations")) {
                             auto const& transformations0 = transform->find("transformations");
+                            Matrix4 objectToWorld;
                             for(auto const& transformations: *transformations0) {
+                                Matrix4 translation, rotationX, rotationY, rotationZ, scaling;
                                 if(transformations.contains("translate")) {
                                     auto const& translate = transformations.find("translate");
                                     index = 0;
@@ -463,30 +469,28 @@ Group collectScene(const json &data) {
                                         buffer[index++] = p;
                                     }
                                     Matrix4 t = Matrix4::Translate(buffer[0], buffer[1], buffer[2]);
-                                    Vector4 v = Vector4(buffer[0], buffer[1], buffer[2]);
-                                    t0->m_translate = t;
-                                    t0->m_translateOffset = v;
+                                    translation = t;
                                 }
 
                                 if(transformations.contains("zrotate")) {
                                     auto const &zrotate = transformations.find("zrotate");
                                     auto z = zrotate->dump();
                                     Matrix4 t = Matrix4::RotateZ(stof(z));
-                                    t0->m_rotatez = t;
+                                    rotationZ = t;
                                 }
 
                                 if(transformations.contains("yrotate")) {
                                     auto const &yrotate = transformations.find("yrotate");
                                     auto y = yrotate->dump();
                                     Matrix4 t = Matrix4::RotateY(stof(y));
-                                    t0->m_rotatey = t;
+                                    rotationY = t;
                                 }
 
                                 if(transformations.contains("xrotate")) {
                                     auto const& xrotate = transformations.find("xrotate");
                                     auto x = xrotate->dump();
                                     Matrix4 t = Matrix4::RotateX(stof(x));
-                                    t0->m_rotatex = t;
+                                    rotationX = t;
                                 }
 
                                 if(transformations.contains("scale")) {
@@ -497,21 +501,16 @@ Group collectScene(const json &data) {
                                         buffer[index++] = p;
                                     }
                                     Matrix4 t = Matrix4::Scale(buffer[0], buffer[1], buffer[2]);
-                                    t0->m_scale = t;
-                                    t0->m_scaleOffset = Vector4(buffer[0], buffer[1], buffer[2]);
+                                    scaling = t;
                                 }
                                 // SRT
 
-                                t0->m_transform = t0->m_transform.mult(t0->m_scale);
-                                t0->m_transform = t0->m_transform.mult(t0->m_rotatex);
-                                t0->m_transform = t0->m_transform.mult(t0->m_rotatey);
-                                t0->m_transform = t0->m_transform.mult(t0->m_rotatez);
-                                t0->m_transform = t0->m_transform.mult(t0->m_translate);
-
-                                t0->m_transform = t0->m_transform.inverse();
-                                t0->m_transform_normal = t0->m_transform.transpose();
-
+                                objectToWorld = objectToWorld * scaling * rotationX * rotationY * rotationZ * translation;
                             }
+
+                            /* invert after combining all transformations */
+                            t0->m_transform = objectToWorld.inverse();
+                            t0->m_transform_normal = t0->m_transform.transpose();
 
                         }
 
@@ -605,7 +604,7 @@ Group collectScene(const json &data) {
                                                                                                     {v3_buf[0], v3_buf[1], v3_buf[2]}));
                                 auto m = material->dump();
                                 tr0->m_MaterialIndex = stoi(m);
-                                Vector4 normal0 = {tr0->m_v2.cross_zero(tr0->m_v3)};
+                                Vector4 normal0 = (tr0->m_v2 - tr0->m_v1).cross_zero(tr0->m_v3 - tr0->m_v1);
                                 tr0->m_normal = {normal0.get_x(), normal0.get_y(), normal0.get_z()};
                                 t0->m_object = tr0;
 
