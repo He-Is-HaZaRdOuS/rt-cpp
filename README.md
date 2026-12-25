@@ -24,6 +24,12 @@ Scenes 7 and 8 showcase multiple features; multiple objects, multiple lights, tr
 ### Recursive Reflections
 ![Alt](art/scene4_reflective_sphere.png)
 
+### Glass (Refraction)
+![Alt](art/scene5_transparent_sphere.png)
+
+### Glass (No Refraction)
+![Alt](art/scene6_transparent_sphere2.png)
+
 ### Cylinder
 ![Alt](art/scene7_cylinder.png)
 
